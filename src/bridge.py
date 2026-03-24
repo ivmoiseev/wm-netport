@@ -87,15 +87,15 @@ def _forward_loop(
     port_from: serial.Serial,
     port_to: serial.Serial,
     stop_event: threading.Event,
-    tcp_sender=None,
+    tcp_mirror=None,
     result_holder: list | None = None,
     _log_fn=None,
 ) -> None:
     """Один поток: читать из port_from, писать в port_to и (копию) в TCP. При ошибке COM — stop_event, result_holder, лог."""
     def on_chunk(data: bytes) -> None:
         port_to.write(data)
-        if tcp_sender:
-            tcp_sender.try_send(data)
+        if tcp_mirror:
+            tcp_mirror.try_send(data)
 
     try:
         while not stop_event.is_set():
@@ -118,20 +118,18 @@ def run_bridge(
     data_bits: int = 8,
     parity: str = "N",
     stop_bits: int = 1,
-    tcp_host: str | None = None,
     tcp_port: int = 9000,
-    tcp_connect_on_start: bool = False,
-    tcp_reconnect_on_disconnect: bool = True,
+    tcp_listen_on_start: bool = False,
     stop_event: threading.Event | None = None,
     result_holder: list | None = None,
     on_com_error=None,
 ) -> None:
     """
     Двунаправленный мост: порт входа ↔ порт выхода (два потока).
-    При заданных tcp_host и tcp_connect_on_start — копия потока уходит в TCP; при отключении данные отбрасываются.
+    При tcp_listen_on_start — поднимается TCP-сервер на tcp_port (0.0.0.0); клиенты подключаются и получают копию потока.
     Работает до установки stop_event или Ctrl+C; затем закрывает порты и TCP.
     """
-    from src.network import TcpSender
+    from src.network import TcpMirrorServer
 
     if stop_event is None:
         stop_event = threading.Event()
@@ -139,8 +137,7 @@ def run_bridge(
         result_holder = []
     port_in = None
     port_out = None
-    tcp_sender = None
-    reconnect_thread = None
+    tcp_mirror = None
 
     def _log(msg: str, *args) -> None:
         try:
@@ -149,19 +146,13 @@ def run_bridge(
         except Exception:
             pass
 
-    if (tcp_host or "").strip() and tcp_connect_on_start:
-        tcp_sender = TcpSender((tcp_host or "").strip(), tcp_port)
-        if tcp_sender.try_connect():
-            _log("TCP подключён: %s:%s", (tcp_host or "").strip(), tcp_port)
+    if tcp_listen_on_start:
+        server = TcpMirrorServer(tcp_port)
+        if server.start(stop_event):
+            tcp_mirror = server
+            _log("TCP: копия потока — ожидание клиентов на порту %s", tcp_port)
         else:
-            _log("TCP недоступен: %s:%s", (tcp_host or "").strip(), tcp_port)
-        if tcp_reconnect_on_disconnect:
-            reconnect_thread = threading.Thread(
-                target=tcp_sender.run_reconnect_loop,
-                args=(stop_event, True),
-                daemon=True,
-            )
-            reconnect_thread.start()
+            _log("TCP: сервер не запущен (порт %s)", tcp_port)
 
     try:
         try:
@@ -183,13 +174,13 @@ def run_bridge(
         _log("Порты открыты: %s ↔ %s", port_in_name, port_out_name)
         t1 = threading.Thread(
             target=_forward_loop,
-            args=(port_in, port_out, stop_event, tcp_sender),
+            args=(port_in, port_out, stop_event, tcp_mirror),
             kwargs={"result_holder": result_holder, "_log_fn": _log},
             daemon=True,
         )
         t2 = threading.Thread(
             target=_forward_loop,
-            args=(port_out, port_in, stop_event, tcp_sender),
+            args=(port_out, port_in, stop_event, tcp_mirror),
             kwargs={"result_holder": result_holder, "_log_fn": _log},
             daemon=True,
         )
@@ -213,5 +204,5 @@ def run_bridge(
                     p.close()
                 except Exception:
                     pass
-        if tcp_sender is not None:
-            tcp_sender.close()
+        if tcp_mirror is not None:
+            tcp_mirror.close()

@@ -11,6 +11,18 @@ import pytest
 from src.config import DEFAULT_CONFIG, get_config_path, load_config, save_config
 
 
+def test_load_config_migrates_old_tcp_connect_flag():
+    """Старый tcp_connect_on_start без tcp_listen_on_start включает прослушивание порта."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        config_path = Path(tmpdir) / "config.json"
+        with patch("src.config.get_config_path", return_value=config_path):
+            raw = '{"tcp_connect_on_start": true, "tcp_port": 7777}'
+            config_path.write_text(raw, encoding="utf-8")
+            loaded = load_config()
+            assert loaded["tcp_listen_on_start"] is True
+            assert loaded["tcp_port"] == 7777
+
+
 def test_load_config_returns_defaults_when_no_file():
     """load_config() при отсутствии файла возвращает словарь с значениями по умолчанию."""
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -23,8 +35,7 @@ def test_load_config_returns_defaults_when_no_file():
             assert cfg["parity"] in ("N", None)
             assert cfg["stop_bits"] == 1
             assert cfg["tcp_port"] == 9000
-            assert cfg["tcp_connect_on_start"] is False
-            assert cfg["tcp_reconnect_on_disconnect"] is True
+            assert cfg["tcp_listen_on_start"] is False
 
 
 def test_save_config_creates_file_then_load_returns_same_data():
@@ -36,8 +47,8 @@ def test_save_config_creates_file_then_load_returns_same_data():
                 "com_port_in": "COM4",
                 "com_port_out": "COM1",
                 "baudrate": 19200,
-                "tcp_host": "192.168.1.10",
                 "tcp_port": 9000,
+                "tcp_listen_on_start": True,
             }
             save_config(data)
             assert config_path.exists()
@@ -45,8 +56,8 @@ def test_save_config_creates_file_then_load_returns_same_data():
             assert loaded["com_port_in"] == "COM4"
             assert loaded["com_port_out"] == "COM1"
             assert loaded["baudrate"] == 19200
-            assert loaded["tcp_host"] == "192.168.1.10"
             assert loaded["tcp_port"] == 9000
+            assert loaded["tcp_listen_on_start"] is True
 
 
 def test_get_config_path_returns_path_in_program_folder():
@@ -65,10 +76,8 @@ def test_save_and_load_preserves_all_spec_fields():
         "data_bits": 8,
         "parity": "E",
         "stop_bits": 1,
-        "tcp_host": "192.168.1.10",
         "tcp_port": 9001,
-        "tcp_connect_on_start": True,
-        "tcp_reconnect_on_disconnect": False,
+        "tcp_listen_on_start": True,
     }
     with tempfile.TemporaryDirectory() as tmpdir:
         config_path = Path(tmpdir) / "config.json"

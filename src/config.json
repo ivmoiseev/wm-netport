@@ -1,0 +1,10 @@
+{
+  "com_port_in": "COM4",
+  "com_port_out": "COM5",
+  "baudrate": 9600,
+  "data_bits": 8,
+  "parity": "N",
+  "stop_bits": 1,
+  "tcp_port": 9000,
+  "tcp_listen_on_start": true
+}

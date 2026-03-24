@@ -14,10 +14,8 @@ DEFAULT_CONFIG = {
     "data_bits": 8,
     "parity": "N",
     "stop_bits": 1,
-    "tcp_host": "",
     "tcp_port": 9000,
-    "tcp_connect_on_start": False,
-    "tcp_reconnect_on_disconnect": True,
+    "tcp_listen_on_start": False,
 }
 
 
@@ -41,6 +39,9 @@ def load_config() -> dict:
         # Подмешать defaults для отсутствующих ключей
         result = DEFAULT_CONFIG.copy()
         result.update(data)
+        # Был клиентский режим (tcp_connect_on_start) — включаем прослушивание порта
+        if "tcp_listen_on_start" not in data and data.get("tcp_connect_on_start"):
+            result["tcp_listen_on_start"] = True
         return result
     except (json.JSONDecodeError, OSError):
         return DEFAULT_CONFIG.copy()

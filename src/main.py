@@ -3,6 +3,12 @@
 Режимы: трей (по умолчанию) или консоль (--console).
 """
 import sys
+from pathlib import Path
+
+# При запуске `python src/main.py` в sys.path попадает только каталог src — добавляем корень проекта.
+_root = Path(__file__).resolve().parent.parent
+if str(_root) not in sys.path:
+    sys.path.insert(0, str(_root))
 
 from src.bridge import PortOpenError, list_ports, run_bridge
 from src.config import load_config, save_config
@@ -33,19 +39,28 @@ def main():
     print("Доступные порты:")
     for i, p in enumerate(ports, 1):
         print(f"  {i}. {p.device} — {p.description}")
-    port_in = _choose_port(ports, config.get("com_port_in"), "Порт входа (виртуальная пара, напр. COM4)", "com_port_in")
-    port_out = _choose_port(ports, config.get("com_port_out"), "Порт выхода на табло (напр. COM1)", "com_port_out")
+    port_out = _choose_port(
+        ports,
+        config.get("com_port_out"),
+        "Порт к табло — физический на этом ПК (напр. COM1)",
+        "com_port_out",
+    )
+    port_in = _choose_port(
+        ports,
+        config.get("com_port_in"),
+        "Порт для программы — виртуальная пара com0com (напр. COM4)",
+        "com_port_in",
+    )
     if port_in == port_out:
-        print("Порты входа и выхода должны различаться.")
+        print("Порт к табло и порт для программы должны быть разными.")
         return
-    tcp_host = (config.get("tcp_host") or "").strip()
-    tcp_connect = config.get("tcp_connect_on_start", False)
+    tcp_listen = config.get("tcp_listen_on_start", False)
     # Сохраняем выбранные настройки для следующего запуска
     current = {**config, "com_port_in": port_in, "com_port_out": port_out}
     save_config(current)
-    if tcp_host and tcp_connect:
-        print(f"TCP: {tcp_host}:{config.get('tcp_port', 9000)} (копия потока)")
-    print(f"Мост: {port_in} ↔ {port_out}. Ctrl+C — выход.")
+    if tcp_listen:
+        print(f"TCP: копия потока на порту {config.get('tcp_port', 9000)} (подключайтесь к этому ПК)")
+    print(f"Мост: {port_out} (табло) ↔ {port_in} (программа). Ctrl+C — выход.")
     try:
         run_bridge(
             port_in,
@@ -54,10 +69,8 @@ def main():
             data_bits=config.get("data_bits", 8),
             parity=config.get("parity", "N"),
             stop_bits=config.get("stop_bits", 1),
-            tcp_host=tcp_host or None,
             tcp_port=config.get("tcp_port", 9000),
-            tcp_connect_on_start=tcp_connect,
-            tcp_reconnect_on_disconnect=config.get("tcp_reconnect_on_disconnect", True),
+            tcp_listen_on_start=tcp_listen,
         )
     except PortOpenError as e:
         print(f"Порт {e.port} занят или недоступен. Проверьте настройки и пару com0com.")

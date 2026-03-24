@@ -1,46 +1,60 @@
 """
-Тесты для TCP-отправки: при подключённом сокете — send(), при отключении — отброс.
+Тесты TCP-сервера копии потока: рассылка клиентам, снятие при ошибке send.
 """
+import errno
 from unittest.mock import MagicMock, patch
 
-import pytest
-
-from src.network import TcpSender
+from src.network import TcpMirrorServer
 
 
-def test_try_send_calls_send_when_connected():
-    """При подключённом сокете try_send(data) вызывает send() с этими байтами."""
-    mock_sock = MagicMock()
-    mock_sock.send.return_value = 5
-    sender = TcpSender("127.0.0.1", 9000)
-    sender._sock = mock_sock
-    sender.try_send(b"hello")
-    mock_sock.send.assert_called_once_with(b"hello")
+def test_try_send_calls_send_on_each_client():
+    """try_send передаёт байты в send() каждого клиента в списке."""
+    srv = TcpMirrorServer(9000)
+    m1, m2 = MagicMock(), MagicMock()
+    srv._clients.extend([m1, m2])
+    srv.try_send(b"hello")
+    m1.send.assert_called_once_with(b"hello")
+    m2.send.assert_called_once_with(b"hello")
 
 
-def test_try_send_does_nothing_when_not_connected():
-    """При отсутствии соединения try_send не вызывает send, данные отбрасываются."""
-    sender = TcpSender("127.0.0.1", 9000)
-    sender._sock = None
-    sender.try_send(b"hello")
-    # Нет сокета — send не вызывается (ничего не падает)
+def test_try_send_does_nothing_when_no_clients():
+    """Без клиентов try_send не падает."""
+    srv = TcpMirrorServer(9000)
+    srv.try_send(b"hello")
 
 
-def test_try_send_clears_sock_on_error():
-    """При ошибке send (например BrokenPipeError) сокет сбрасывается, данные отброшены."""
-    mock_sock = MagicMock()
-    mock_sock.send.side_effect = BrokenPipeError
-    sender = TcpSender("127.0.0.1", 9000)
-    sender._sock = mock_sock
-    sender.try_send(b"x")
-    assert sender._sock is None
+def test_try_send_removes_client_on_broken_pipe():
+    """При BrokenPipeError клиент закрывается и убирается из списка."""
+    srv = TcpMirrorServer(9000)
+    bad = MagicMock()
+    bad.send.side_effect = BrokenPipeError()
+    good = MagicMock()
+    srv._clients.extend([bad, good])
+    srv.try_send(b"x")
+    assert bad not in srv._clients
+    assert good in srv._clients
+    bad.close.assert_called_once()
 
 
-def test_try_send_on_blocking_io_error_does_not_clear_socket():
-    """При BlockingIOError (буфер полон) сокет остаётся — следующие отправки возможны."""
+def test_try_send_on_blocking_io_error_keeps_client():
+    """При BlockingIOError клиент остаётся в списке."""
     mock_sock = MagicMock()
     mock_sock.send.side_effect = BlockingIOError
-    sender = TcpSender("127.0.0.1", 9000)
-    sender._sock = mock_sock
-    sender.try_send(b"x")
-    assert sender._sock is mock_sock
+    srv = TcpMirrorServer(9000)
+    srv._clients.append(mock_sock)
+    srv.try_send(b"x")
+    assert mock_sock in srv._clients
+
+
+@patch("src.network.socket.socket")
+def test_start_returns_false_on_bind_error(mock_socket_cls):
+    """При ошибке bind start() возвращает False, поток accept не обязан жить."""
+    mock_sock = MagicMock()
+    mock_sock.bind.side_effect = OSError(errno.EADDRINUSE, "in use")
+    mock_socket_cls.return_value = mock_sock
+    srv = TcpMirrorServer(9000)
+    import threading
+
+    stop = threading.Event()
+    assert srv.start(stop) is False
+    assert srv._listen_sock is None
